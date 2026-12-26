@@ -1,5 +1,3 @@
-"""ASCII aurora borealis animation for the terminal (Python 3.10+, stdlib only)."""
-
 import argparse
 import math
 import os
@@ -8,13 +6,10 @@ import shutil
 import sys
 import time
 
-# Characters ordered from faintest (space) to densest (@).
 RAMP = " .:-=+*#%@"
 
-# Lower half-block character gives 2x vertical resolution for smooth mountain ridges.
 HALF_BLOCK_LOWER = "\u2584"
 
-# Terminal control (ANSI) escape sequences.
 RESET = "\033[0m"
 DEFAULT_BG = "\033[49m"
 CLEAR_SCREEN = "\033[2J"
@@ -24,58 +19,51 @@ SHOW_CURSOR = "\033[?25h"
 ENTER_ALT_SCREEN = "\033[?1049h"
 EXIT_ALT_SCREEN = "\033[?1049l"
 
-# Rich 5-stop vertical color palettes: (height_fraction, (R, G, B)).
-# 0.0 is the sharp bottom edge; 1.0 is the faint upper edge high in the atmosphere.
 RGB = tuple[int, int, int]
 Palette = tuple[tuple[float, RGB], ...]
 PALETTES: dict[str, Palette] = {
     "classic": (
-        (0.00, (190, 255, 195)),  # hot luminous mint rim
-        (0.14, (28, 250, 115)),   # vivid aurora emerald green
-        (0.42, (8, 215, 225)),    # electric cyan-teal
-        (0.72, (145, 70, 250)),   # royal violet-purple
-        (1.00, (215, 65, 200)),   # faint magenta-purple top veil
+        (0.00, (190, 255, 195)),
+        (0.14, (28, 250, 115)),
+        (0.42, (8, 215, 225)),
+        (0.72, (145, 70, 250)),
+        (1.00, (215, 65, 200)),
     ),
     "solar": (
-        (0.00, (255, 252, 185)),  # blazing white-gold rim
-        (0.18, (255, 195, 30)),   # rich amber gold
-        (0.45, (255, 100, 35)),   # fiery tangerine
-        (0.72, (255, 48, 130)),   # vibrant rose
-        (1.00, (170, 48, 245)),   # electric violet top
+        (0.00, (255, 252, 185)),
+        (0.18, (255, 195, 30)),
+        (0.45, (255, 100, 35)),
+        (0.72, (255, 48, 130)),
+        (1.00, (170, 48, 245)),
     ),
     "ice": (
-        (0.00, (220, 255, 255)),  # frosted white-cyan rim
-        (0.18, (45, 250, 240)),   # electric glacial aqua
-        (0.46, (45, 165, 255)),   # vivid cobalt sky
-        (0.74, (120, 78, 255)),   # glowing indigo
-        (1.00, (220, 88, 255)),   # neon orchid top
+        (0.00, (220, 255, 255)),
+        (0.18, (45, 250, 240)),
+        (0.46, (45, 165, 255)),
+        (0.74, (120, 78, 255)),
+        (1.00, (220, 88, 255)),
     ),
 }
 
-# Subtle star color tints for a natural night sky.
 STAR_TINTS: tuple[RGB, ...] = (
-    (255, 255, 255),  # crisp white
-    (165, 218, 255),  # icy blue
-    (255, 228, 170),  # warm gold
-    (255, 195, 228),  # soft rose
+    (255, 255, 255),
+    (165, 218, 255),
+    (255, 228, 170),
+    (255, 195, 228),
 )
 
-# Deep arctic night-sky gradient (zenith -> horizon).
 SKY_ZENITH_BG: RGB = (2, 4, 14)
 SKY_HORIZON_BG: RGB = (9, 19, 36)
 
-# Three atmospheric mountain layers from distant (hazy) to foreground (dark).
 MOUNTAIN_LAYERS: tuple[dict[str, RGB | float], ...] = (
-    {"base": (18, 30, 54), "shadow": (10, 17, 32), "reflect": 0.34, "snow": 0.28},  # far
-    {"base": (11, 18, 34), "shadow": (6, 10, 20), "reflect": 0.24, "snow": 0.16},   # mid
-    {"base": (5, 8, 16), "shadow": (2, 4, 9), "reflect": 0.14, "snow": 0.08},       # near
+    {"base": (18, 30, 54), "shadow": (10, 17, 32), "reflect": 0.34, "snow": 0.28},
+    {"base": (11, 18, 34), "shadow": (6, 10, 20), "reflect": 0.24, "snow": 0.16},
+    {"base": (5, 8, 16), "shadow": (2, 4, 9), "reflect": 0.14, "snow": 0.08},
 )
 
 Mountains = tuple[list[int], list[int], list[int]]
 
-
 def enable_ansi() -> None:
-    """Enable ANSI escape codes and UTF-8 output (for half-block mountains) on Windows."""
     if os.name == "nt":
         os.system("")
     if hasattr(sys.stdout, "reconfigure"):
@@ -84,47 +72,33 @@ def enable_ansi() -> None:
         except (OSError, ValueError):
             pass
 
-
 def clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
-    """Keep a number inside the [low, high] range."""
     return max(low, min(high, value))
-
 
 def clamp_int(value: int, low: int, high: int) -> int:
-    """Keep an integer inside the [low, high] range."""
     return max(low, min(high, value))
 
-
 def lerp(a: float, b: float, t: float) -> float:
-    """Linearly blend from a to b using t in [0.0, 1.0]."""
     return a + (b - a) * t
 
-
 def fade(t: float) -> float:
-    """Smoothstep curve that eases in and out so noise has no sharp corners."""
     return t * t * (3.0 - 2.0 * t)
 
-
 def lerp_color(c1: RGB, c2: RGB, t: float) -> RGB:
-    """Linearly blend between two RGB colors using t in [0.0, 1.0]."""
     return (
         int(lerp(c1[0], c2[0], t)),
         int(lerp(c1[1], c2[1], t)),
         int(lerp(c1[2], c2[2], t)),
     )
 
-
 def add_color(c1: RGB, c2: RGB, weight: float = 1.0) -> RGB:
-    """Add a weighted RGB color onto another, clamped to [0, 255]."""
     return (
         int(clamp(c1[0] + c2[0] * weight, 0, 255)),
         int(clamp(c1[1] + c2[1] * weight, 0, 255)),
         int(clamp(c1[2] + c2[2] * weight, 0, 255)),
     )
 
-
 def sample_palette(palette: Palette, height_t: float) -> RGB:
-    """Smoothly interpolate across all stops in a palette."""
     t = clamp(height_t)
     for i in range(len(palette) - 1):
         p0, c0 = palette[i]
@@ -134,34 +108,24 @@ def sample_palette(palette: Palette, height_t: float) -> RGB:
             return lerp_color(c0, c1, local_t)
     return palette[-1][1]
 
-
 def fg_code(color: RGB) -> str:
-    """Build a 24-bit ANSI foreground color escape sequence."""
     return f"\033[38;2;{color[0]};{color[1]};{color[2]}m"
 
-
 def bg_code(color: RGB) -> str:
-    """Build a 24-bit ANSI background color escape sequence."""
     return f"\033[48;2;{color[0]};{color[1]};{color[2]}m"
 
-
 def hash_1d(index: int, seed: int) -> float:
-    """Turn an integer grid position into a repeatable pseudo-random value in [0.0, 1.0]."""
     n = (index * 374761393 + seed * 668265263) & 0xFFFFFFFF
     n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
     n = n ^ (n >> 16)
     return n / 0xFFFFFFFF
 
-
 def value_noise_1d(x: float, seed: int) -> float:
-    """Smooth 1D value noise built by blending random values at neighboring integers."""
     x0 = math.floor(x)
     frac = fade(x - x0)
     return lerp(hash_1d(x0, seed), hash_1d(x0 + 1, seed), frac)
 
-
 def layered_noise_1d(x: float, seed: int, octaves: int = 3) -> float:
-    """Combine multiple noise scales (big waves + smaller ripples) into [0.0, 1.0]."""
     total = 0.0
     amplitude = 1.0
     frequency = 1.0
@@ -175,9 +139,7 @@ def layered_noise_1d(x: float, seed: int, octaves: int = 3) -> float:
 
     return total / weight_sum
 
-
 def sample_array(values: list[float], pos: float) -> float:
-    """Linearly interpolate a 1D list at floating-point index pos (clamped at ends)."""
     max_i = len(values) - 1
     if max_i <= 0:
         return values[0] if values else 0.0
@@ -188,21 +150,16 @@ def sample_array(values: list[float], pos: float) -> float:
     frac = clamped - i0
     return values[i0] + (values[i0 + 1] - values[i0]) * frac
 
-
 def brightness_to_char(brightness: float) -> str:
-    """Map a brightness from 0.0 (dark) to 1.0 (bright) onto RAMP."""
     if brightness < 0.055:
         return " "
     scaled = (clamp(brightness) - 0.055) / 0.945
     index = 1 + int(scaled * (len(RAMP) - 2))
     return RAMP[index]
 
-
 def get_terminal_size() -> tuple[int, int]:
-    """Return the full terminal (columns, rows) for the alternate screen buffer."""
     size = shutil.get_terminal_size(fallback=(80, 24))
     return max(1, size.columns), max(1, size.lines)
-
 
 def curtain_falloff(
     y_norm: float,
@@ -210,15 +167,12 @@ def curtain_falloff(
     fade_up: float,
     fade_down: float,
 ) -> float:
-    """Peak sharply right at base_y, fade gracefully upward, and cut off steeply below."""
     distance = base_y - y_norm
     if distance >= 0.0:
         return math.exp(-distance * fade_up)
     return math.exp(distance * fade_down)
 
-
 def make_curtains(count: int, seed: int) -> list[dict[str, float | int]]:
-    """Create distinct, sweeping aurora curtains ordered from distant (high) to near (low)."""
     rng = random.Random(seed)
     curtains: list[dict[str, float | int]] = []
 
@@ -245,7 +199,6 @@ def make_curtains(count: int, seed: int) -> list[dict[str, float | int]]:
 
     return curtains
 
-
 def _build_alpine_ridge(
     width: int,
     top_sub_y: int,
@@ -254,7 +207,6 @@ def _build_alpine_ridge(
     seed: int,
     sharpness: float = 1.45,
 ) -> list[int]:
-    """Build one crisp fjord-style ridge in sub-pixel coordinates (2x row resolution)."""
     max_x = max(1, width - 1)
     heights: list[float] = []
 
@@ -262,17 +214,14 @@ def _build_alpine_ridge(
         x_norm = x / max_x
         h = 0.0
         for center, spread, amp in peaks:
-            # Conical/ridged alpine silhouette instead of round hills.
             d = abs(x_norm - center) / spread
             peak = amp * math.exp(-(d ** sharpness))
             h = max(h, peak)
 
-        # Blend in subtle ridged rock crags along the slopes.
         n1 = 1.0 - abs(layered_noise_1d(x_norm * 5.2, seed, octaves=3) * 2.0 - 1.0)
         n2 = layered_noise_1d(x_norm * 13.0, seed + 47, octaves=2) - 0.5
         heights.append(clamp(h + (n1 - 0.5) * 0.16 + n2 * 0.07))
 
-    # Gentle smoothing keeps silhouettes natural while preserving crisp summits.
     smoothed: list[float] = []
     for x in range(width):
         left = heights[max(0, x - 1)]
@@ -284,9 +233,7 @@ def _build_alpine_ridge(
         for h in smoothed
     ]
 
-
 def build_mountains(width: int, height: int, seed: int) -> Mountains:
-    """Build 3 layered alpine mountain ridges in sub-pixel rows (height * 2)."""
     rng = random.Random(seed + 500)
     sub_h = max(2, height * 2)
     bottom = sub_h - 1
@@ -315,7 +262,6 @@ def build_mountains(width: int, height: int, seed: int) -> Mountains:
     near = _build_alpine_ridge(width, int(sub_h * 0.86), bottom, near_peaks, seed + 580, 1.65)
     return far, mid, near
 
-
 def mountain_subpixel_color(
     sub_y: int,
     x: int,
@@ -323,8 +269,6 @@ def mountain_subpixel_color(
     ridges: Mountains,
     crest_reflect: list[RGB],
 ) -> RGB | None:
-    """Shade one half-pixel belonging to the mountains with depth, snow, and aurora light."""
-    # Check nearest layer first so foreground ridges cleanly overlap distant ones.
     for layer_idx in (2, 1, 0):
         ridge = ridges[layer_idx]
         ridge_y = ridge[x]
@@ -332,8 +276,8 @@ def mountain_subpixel_color(
             continue
 
         cfg = MOUNTAIN_LAYERS[layer_idx]
-        base: RGB = cfg["base"]  # type: ignore[assignment]
-        shadow: RGB = cfg["shadow"]  # type: ignore[assignment]
+        base: RGB = cfg["base"]
+        shadow: RGB = cfg["shadow"]
         reflect: float = float(cfg["reflect"])
         snow: float = float(cfg["snow"])
 
@@ -341,18 +285,15 @@ def mountain_subpixel_color(
         span = max(1, (sub_h - 1) - ridge_y)
         color = lerp_color(base, shadow, clamp(depth_px / span) ** 0.85)
 
-        # Subtle slope shading gives peaks crisp 3D ridges (left vs. right faces).
         left_y = ridge[max(0, x - 1)]
         right_y = ridge[min(len(ridge) - 1, x + 1)]
-        slope = right_y - left_y  # positive = facing right, negative = facing left
+        slope = right_y - left_y
         if depth_px <= 4:
             face_fade = 1.0 - depth_px / 5.0
             light_side = 0.65 if slope > 0 else (0.35 if slope == 0 else 0.12)
-            # Blend faint moonlight + aurora reflection along upper slopes and summits.
             glint = crest_reflect[x]
             color = add_color(color, glint, reflect * face_fade * (0.45 + 0.55 * light_side))
             if depth_px == 0:
-                # Crisp moonlit snow-rim highlight along the exact ridge crest.
                 snow_tint = (155, 185, 220)
                 color = lerp_color(color, snow_tint, snow * (0.55 + 0.45 * light_side))
             elif depth_px == 1 and slope > 0:
@@ -362,13 +303,11 @@ def mountain_subpixel_color(
 
     return None
 
-
 def build_stars(
     width: int,
     height: int,
     seed: int,
 ) -> dict[tuple[int, int], tuple[float, float, RGB]]:
-    """Place tinted twinkling stars across the sky as {(x, y): (phase, speed, tint)}."""
     rng = random.Random(seed + 999)
     target_count = max(24, (width * height) // 30)
     stars: dict[tuple[int, int], tuple[float, float, RGB]] = {}
@@ -383,12 +322,10 @@ def build_stars(
 
     return stars
 
-
 def sample_star(
     star: tuple[float, float, RGB],
     time_sec: float,
 ) -> tuple[str, RGB] | None:
-    """Return a tinted twinkling star character and RGB color, or None when dim."""
     phase, speed, tint = star
     pulse = 0.5 + 0.5 * math.sin(time_sec * speed + phase)
     if pulse < 0.22:
@@ -399,14 +336,12 @@ def sample_star(
         return "+", lerp_color(tint, SKY_ZENITH_BG, 0.15)
     return ".", lerp_color(tint, SKY_ZENITH_BG, lerp(0.55, 0.25, pulse))
 
-
 def precompute_curtain_frame(
     curtain: dict[str, float | int],
     width: int,
     height: int,
     time_sec: float,
 ) -> tuple[list[float], list[float], list[float], list[float]]:
-    """Precompute each curtain's wave edge, rays, horizontal color shift, and shimmer."""
     c_seed = int(curtain["seed"])
     drift = time_sec * float(curtain["drift_speed"])
     flare_t = time_sec * float(curtain["flare_speed"])
@@ -450,7 +385,6 @@ def precompute_curtain_frame(
     ]
     return edges, rays, color_shifts, shimmer
 
-
 def render_frame(
     width: int,
     height: int,
@@ -460,7 +394,6 @@ def render_frame(
     palette_name: str,
     time_sec: float,
 ) -> str:
-    """Render one frame with sky gradient, 3D rays, stars, and half-block alpine mountains."""
     far_ridge = mountains[0]
     sub_h = height * 2
     rows: list[str] = []
@@ -481,7 +414,6 @@ def render_frame(
         for y in range(height)
     ]
 
-    # Render sky, aurora curtains, and twinkling stars first.
     grid: list[list[tuple[str, RGB, RGB]]] = []
     for y in range(height):
         y_norm = y / max_y
@@ -490,7 +422,6 @@ def render_frame(
         top_sub = y * 2
 
         for x in range(width):
-            # Skip full aurora math only when the entire cell is covered by mountains.
             if top_sub >= far_ridge[x]:
                 row_cells.append((" ", (0, 0, 0), sky_bg))
                 continue
@@ -560,7 +491,6 @@ def render_frame(
             row_cells.append((ch, fg, bg))
         grid.append(row_cells)
 
-    # Convert accumulated column light into reflection colors for mountain slopes.
     crest_reflect: list[RGB] = []
     for cl in col_light:
         w = cl[3]
@@ -572,7 +502,6 @@ def render_frame(
         else:
             crest_reflect.append((0, 0, 0))
 
-    # Composite sky cells and 2x-resolution half-block mountains.
     min_ridge_sub = min(far_ridge)
     for y in range(height):
         top_sub = y * 2
@@ -607,8 +536,6 @@ def render_frame(
                 else:
                     ch, fg, bg = HALF_BLOCK_LOWER, bot_mtn, top_mtn
             else:
-                # Ridge crosses right through the middle of this cell:
-                # upper half shows the sky/aurora glow, lower half shows the crisp peak!
                 _, _, sky_bg = row_cells[x]
                 ch, fg, bg = HALF_BLOCK_LOWER, bot_mtn or sky_bg, sky_bg
 
@@ -628,9 +555,7 @@ def render_frame(
 
     return "\n".join(rows) + DEFAULT_BG + RESET
 
-
 def parse_args() -> argparse.Namespace:
-    """Define and parse command-line options."""
     parser = argparse.ArgumentParser(
         description="Animated ASCII aurora borealis in your terminal."
     )
@@ -663,9 +588,7 @@ def parse_args() -> argparse.Namespace:
         parser.error("--curtains must be at least 1.")
     return args
 
-
 def run_animation(args: argparse.Namespace) -> None:
-    """Run the flicker-free animation loop and clean up on Ctrl+C."""
     curtains = make_curtains(args.curtains, args.seed)
     prev_size = (0, 0)
     mountains: Mountains = ([], [], [])
@@ -707,12 +630,10 @@ def run_animation(args: argparse.Namespace) -> None:
         sys.stdout.write(RESET + SHOW_CURSOR + EXIT_ALT_SCREEN)
         sys.stdout.flush()
 
-
 def main() -> None:
     enable_ansi()
     args = parse_args()
     run_animation(args)
-
 
 if __name__ == "__main__":
     main()
